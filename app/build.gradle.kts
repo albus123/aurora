@@ -70,11 +70,12 @@ android {
                 "proguard-rules.pro"
             )
         }
-        listOf("autoTest" to "-auto-test", "sdCardTest" to "-sd-card-test").forEach { (type, suffix) ->
+        listOf("autoTest" to "-auto-test", "sdCardTest" to "-sd-card-test", "multiIr" to "-multi-ir").forEach { (type, suffix) ->
             create(type) {
                 initWith(getByName("release"))
                 applicationIdSuffix = ".${type.lowercase()}"
                 versionNameSuffix = suffix
+                if (type == "multiIr") resValue("string", "app_name", "Aurora IR")
                 buildConfigField("boolean", "SUPPORTS_RELEASE_UPDATES", "false")
                 signingConfig = signingConfigs.getByName("debug")
                 isMinifyEnabled = false

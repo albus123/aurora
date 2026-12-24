@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="aurora_ir_batch_import">WAVs importieren</string>
+    <string name="aurora_ir_batch_progress">Importiere WAV %1$d von %2$d…</string>
+    <string name="aurora_ir_batch_success">Importierte Impulsantworten: %1$d.</string>
+    <string name="aurora_ir_batch_partial">Importiert: %1$d, fehlgeschlagen: %2$d. Erster Fehler: %3$s</string>
+    <string name="aurora_ir_active">Aktiv</string>
+    <string name="aurora_ir_quick_select">Wählen</string>
+</resources>

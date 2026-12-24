@@ -93,18 +93,38 @@ fun ConvolutionLibraryScreen(contentPadding: PaddingValues, onBack: () -> Unit) 
             finally { busy = false }
         }
     }
-    val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) perform(appString(R.string.text_importing_wav_5811f7)) {
-            val imported = withContext(Dispatchers.IO) {
-                val name = runCatching {
-                    context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
-                        ?.use { if (it.moveToFirst()) it.getString(0) else null }
-                }.getOrNull()?.takeIf { it.isNotBlank() } ?: "Impulse.wav"
-                val input = context.contentResolver.openInputStream(uri) ?: error(appString(R.string.text_could_not_open_the_wav_file_ad86f4))
-                input.use { store.importImpulse(it, name).getOrThrow() }
+    val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { documentUris ->
+        val uris = documentUris.distinct()
+        if (uris.isNotEmpty()) perform(appString(R.string.aurora_ir_batch_progress, 0, uris.size)) {
+            var importedCount = 0
+            var lastImportedId: String? = null
+            val failures = mutableListOf<String>()
+            uris.forEachIndexed { index, uri ->
+                workingText = appString(R.string.aurora_ir_batch_progress, index + 1, uris.size)
+                var name = uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() } ?: "Impulse.wav"
+                try {
+                    val imported = withContext(Dispatchers.IO) {
+                        name = runCatching {
+                            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                                ?.use { if (it.moveToFirst()) it.getString(0) else null }
+                        }.getOrNull()?.takeIf { it.isNotBlank() } ?: name
+                        val input = context.contentResolver.openInputStream(uri)
+                            ?: error(appString(R.string.text_could_not_open_the_wav_file_ad86f4))
+                        input.use { store.importImpulse(it, name).getOrThrow() }
+                    }
+                    importedCount++
+                    lastImportedId = imported.id
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    failures += "$name: ${failure.message ?: appString(R.string.text_could_not_update_the_ir_library_b7593b)}"
+                }
             }
-            selectedId = imported.id
-            notify(appString(R.string.text_ir_imported_08d0ed))
+            // Import does not select an IR for playback or change any audio settings.
+            // Preserve the original single-file detail workflow, but leave batch imports on the list.
+            selectedId = if (uris.size == 1 && importedCount == 1) lastImportedId else null
+            notify(if (failures.isEmpty()) appString(R.string.aurora_ir_batch_success, importedCount)
+                else appString(R.string.aurora_ir_batch_partial, importedCount, failures.size, failures.first()))
         }
     }
     val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("audio/wav")) { uri ->
@@ -154,7 +174,7 @@ fun ConvolutionLibraryScreen(contentPadding: PaddingValues, onBack: () -> Unit) 
                             .onFailure { notify(appString(R.string.text_no_file_picker_is_available_fb12a4)) } }, enabled = ready,
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
                             Icon(Icons.Filled.Add, null)
-                            Text(appString(R.string.text_import_wav_962ac2), Modifier.padding(start = 8.dp))
+                            Text(appString(R.string.aurora_ir_batch_import), Modifier.padding(start = 8.dp))
                         }
                     }
                     if (selectedPath.isNotBlank() && entries != null && entries!!.none {
@@ -175,8 +195,16 @@ fun ConvolutionLibraryScreen(contentPadding: PaddingValues, onBack: () -> Unit) 
                         loadError != null -> Unit
                         entries!!.isEmpty() -> item { EmptyState(Icons.Filled.GraphicEq, appString(R.string.text_no_saved_impulse_responses_5d3fa1)) }
                         else -> items(entries!!, key = { it.id }) { entry ->
-                            ImpulseLibraryRow(entry, ready, selectedPath, onOpen = { selectedId = entry.id },
-                                onRename = { rename = entry }, onDelete = { delete = entry })
+                            ImpulseLibraryRow(entry, ready, selectedPath, playbackRate, onOpen = { selectedId = entry.id },
+                                onSelectOriginal = { perform(appString(R.string.text_selecting_ir_cac365)) {
+                                    val metadata = entry.sourceMetadata
+                                    require(metadata.frames <= ImpulseLibraryCodec.MAX_PREPARED_FRAMES &&
+                                        ImpulseLibraryFiles.estimate(metadata, playbackRate ?: metadata.sampleRate).supported) {
+                                        appString(R.string.text_trim_this_response_before_selecting_it_c65802)
+                                    }
+                                    store.selectImpulse(entry.id, false).getOrThrow()
+                                    notify(appString(R.string.text_ir_selected_9c0796))
+                                } }, onRename = { rename = entry }, onDelete = { delete = entry })
                         }
                     }
                 } else if (current != null) {
@@ -220,12 +248,18 @@ fun ConvolutionLibraryScreen(contentPadding: PaddingValues, onBack: () -> Unit) 
 }
 
 @Composable
-private fun ImpulseLibraryRow(entry: ImpulseLibraryEntry, enabled: Boolean, selectedPath: String,
-    onOpen: () -> Unit, onRename: () -> Unit, onDelete: () -> Unit) {
+private fun ImpulseLibraryRow(entry: ImpulseLibraryEntry, enabled: Boolean, selectedPath: String, playbackRate: Int?,
+    onOpen: () -> Unit, onSelectOriginal: () -> Unit, onRename: () -> Unit, onDelete: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
+    val source = entry.sourceMetadata
+    val originalSelected = selectedPath == entry.sourcePath
+    val supported = remember(source, playbackRate) {
+        source.frames <= ImpulseLibraryCodec.MAX_PREPARED_FRAMES &&
+            ImpulseLibraryFiles.estimate(source, playbackRate ?: source.sampleRate).supported
+    }
     SettingsGroup {
-        Row(Modifier.fillMaxWidth().pressClickable(enabled = enabled, onClick = onOpen).padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f).padding(vertical = 16.dp),
+        Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f).pressClickable(enabled = enabled, onClick = onOpen).padding(vertical = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(entry.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(entry.sourceMetadata.summary(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -235,6 +269,9 @@ private fun ImpulseLibraryRow(entry: ImpulseLibraryEntry, enabled: Boolean, sele
                     else -> null
                 }
                 selection?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary) }
+            }
+            TextButton(enabled = enabled && supported && !originalSelected, onClick = onSelectOriginal) {
+                Text(appString(if (originalSelected) R.string.aurora_ir_active else R.string.aurora_ir_quick_select))
             }
             Box {
                 IconButton(enabled = enabled, onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, appString(R.string.text_actions_for_cf6f1b, (entry.name))) }
