@@ -20,7 +20,8 @@ jobs:
           java-version: '21'
       - uses: gradle/actions/setup-gradle@v4
       - name: Install Android build SDK
-        run: "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'build-tools;35.0.0' 'ndk;27.0.12077973' 'cmake;3.22.1'
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'build-tools;35.0.0' 'ndk;27.0.12077973' 'cmake;3.22.1'
       - name: Fetch libFLAC (upstream build requirement)
         run: git clone --depth=1 --branch 1.5.0 https://github.com/xiph/flac.git decent/decent-media3-decoder-flac/src/main/jni/libflac
       - name: Compile and build side-by-side APK
